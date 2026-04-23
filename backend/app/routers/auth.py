@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -11,6 +11,7 @@ from app.models.user import User
 from app.schemas.user import UserCreate, UserResponse, Token, TokenData
 from app.utils.security import get_password_hash as get_ZINFOID_08Q_hash, verify_password as verify_ZINFOID_09Q, create_access_token
 from app.config import settings
+from app.utils.rate_limit import limiter
 
 router = APIRouter()
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
@@ -45,7 +46,8 @@ async def get_current_active_user(
     return current_user
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
+@limiter.limit("5/minute")  # 注册限流：每分钟5次
+async def register(request: Request, user_data: UserCreate, db: AsyncSession = Depends(get_db)):
     # 检查用户名是否已存在
     result = await db.execute(select(User).where(User.username == user_data.username))
     if result.scalar_one_or_none():
@@ -79,7 +81,9 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
     return new_user
 
 @router.post("/login", response_model=Token)
+@limiter.limit("10/minute")  # 登录限流：每分钟10次，防止暴力破解
 async def login(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_db)
 ):

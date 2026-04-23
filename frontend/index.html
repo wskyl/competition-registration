@@ -180,7 +180,9 @@
     </div>
 
     <script>
-        const API_BASE = 'http://localhost:8000';
+        // API 基础地址配置
+        // 开发环境使用 localhost，生产环境修改为此处或使用环境变量注入
+        const API_BASE = window.API_BASE || 'http://localhost:8000';
         let token = localStorage.getItem('token');
         let currentUser = null;
 

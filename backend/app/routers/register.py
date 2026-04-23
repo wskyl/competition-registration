@@ -1,25 +1,62 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, func
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List
+import hashlib
+import hmac
 
 from app.database import get_db
 from app.models import User, Registration, Competition, Payment
 from app.schemas.registration import (
-    RegistrationCreate, RegistrationResponse, MyRegistrationResponse, 
+    RegistrationCreate, RegistrationResponse, MyRegistrationResponse,
     PaymentCreate, PaymentResponse
 )
 from app.routers.auth import get_current_active_user
+from app.config import settings
+from app.services.email import send_payment_success_email, send_registration_email
 
 router = APIRouter()
+
+def verify_payment_signature(payment_id: int, signature: str, timestamp: str) -> bool:
+    """验证支付回调签名
+    
+    Args:
+        payment_id: 支付记录ID
+        signature: 请求提供的签名
+        timestamp: 请求时间戳
+    
+    Returns:
+        bool: 签名是否有效
+    """
+    # 检查时间戳是否在5分钟有效期内（防重放攻击）
+    try:
+        req_time = datetime.fromtimestamp(int(timestamp), tz=timezone.utc)
+        now = datetime.now(timezone.utc)
+        if abs((now - req_time).total_seconds()) > 300:
+            return False
+    except (ValueError, TypeError):
+        return False
+    
+    # 计算预期签名
+    payload = f"{payment_id}:{timestamp}"
+    expected_signature = hmac.new(
+        settings.PAYMENT_CALLBACK_KEY.encode(),
+        payload.encode(),
+        hashlib.sha256
+    ).hexdigest()
+    
+    # 使用 constant_time_compare 防止时序攻击
+    return hmac.compare_digest(signature, expected_signature)
 
 async def check_time_conflict(db: AsyncSession, user_id: int, new_competition_id: int) -> bool:
     """检查时间冲突
     如果存在冲突返回True，否则返回False
     规则：
-    1. 时间段重叠算冲突
-    2. 同一天的比赛算冲突（即使时间段不重叠）
+    1. 时间段重叠算冲突（精确到分钟）
+    2. 不考虑跨天场景（比赛通常当天开始当天结束）
+    
+    改进：只检测真正的时间段重叠，同一上午和下午的比赛不冲突
     """
     # 获取新比赛的时间
     result = await db.execute(
@@ -29,35 +66,32 @@ async def check_time_conflict(db: AsyncSession, user_id: int, new_competition_id
     if not new_comp:
         return False
     
-    # 获取新比赛的日期
-    new_comp_date = new_comp.start_time.date()
-    
-    # 获取用户已报名的所有未取消的比赛
+    # 获取用户已报名的所有未取消的已支付/待支付比赛
     result = await db.execute(
         select(Registration, Competition).join(Competition).where(
             and_(
                 Registration.user_id == user_id,
-                Registration.status != "cancelled",
+                Registration.status.in_(["pending", "paid"]),  # 只检查有效报名
                 Registration.competition_id != new_competition_id
             )
         )
     )
     existing_regs = result.all()
     
-    # 检查时间冲突
+    # 检查时间冲突 - 精确的时间段重叠检测
     for reg, comp in existing_regs:
-        # 获取已有比赛的日期
-        existing_date = comp.start_time.date()
+        # 时间段重叠的四种情况：
+        # 1. 新比赛在已有比赛期间开始
+        # 2. 新比赛在已有比赛期间结束
+        # 3. 新比赛完全包含已有比赛
+        # 4. 已有比赛完全包含新比赛
         
-        # 检查1：同一天的比赛算冲突
-        if new_comp_date == existing_date:
-            return True
-        
-        # 检查2：时间段重叠检查
+        # 检查是否有重叠
+        # 不重叠的条件：新比赛在旧比赛结束前开始，或在旧比赛开始后结束
+        # 取反即为重叠
         if (
-            (new_comp.start_time <= comp.start_time < new_comp.end_time) or
-            (new_comp.start_time < comp.end_time <= new_comp.end_time) or
-            (comp.start_time <= new_comp.start_time and comp.end_time >= new_comp.end_time)
+            new_comp.start_time < comp.end_time and  # 新比赛开始时间早于旧比赛结束
+            new_comp.end_time > comp.start_time      # 新比赛结束时间晚于旧比赛开始
         ):
             return True
     
@@ -97,7 +131,7 @@ async def create_registration(
             detail="该比赛未开放报名"
         )
     
-    if competition.registration_deadline < datetime.utcnow():
+    if competition.registration_deadline < datetime.now(timezone.utc):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="报名已截止"
@@ -150,6 +184,13 @@ async def create_registration(
     db.add(registration)
     await db.commit()
     await db.refresh(registration)
+    
+    # 异步发送报名成功邮件（不阻塞响应）
+    try:
+        await send_registration_email(current_user.email, current_user.nickname)
+    except Exception:
+        # 邮件发送失败不影响报名结果
+        pass
     
     # 重新查询以获取完整数据（避免序列化问题）
     result = await db.execute(
@@ -227,7 +268,7 @@ async def cancel_registration(
     )
     competition = result.scalar_one()
     
-    if competition.start_time < datetime.utcnow():
+    if competition.start_time < datetime.now(timezone.utc):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="比赛已开始，无法取消报名"
@@ -305,31 +346,70 @@ async def create_payment(
 @router.post("/pay/{payment_id}/callback")
 async def payment_callback(
     payment_id: int,
+    request: Request,
     db: AsyncSession = Depends(get_db)
 ):
-    """支付回调接口（模拟支付成功）"""
+    """支付回调接口
+    
+    需要验证签名以防止伪造支付回调
+    请求头必须包含:
+    - X-Payment-Signature: 签名
+    - X-Payment-Timestamp: 时间戳
+    """
+    # 获取签名和时间戳
+    signature = request.headers.get("X-Payment-Signature")
+    timestamp = request.headers.get("X-Payment-Timestamp")
+    
+    if not signature or not timestamp:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="缺少必要的认证信息"
+        )
+    
+    # 验证签名
+    if not verify_payment_signature(payment_id, signature, timestamp):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="签名验证失败"
+        )
+    
+    # 获取支付记录
     result = await db.execute(
-        select(Payment).where(Payment.id == payment_id)
+        select(Payment, Registration, User, Competition)
+        .join(Registration, Payment.registration_id == Registration.id)
+        .join(User, Registration.user_id == User.id)
+        .join(Competition, Registration.competition_id == Competition.id)
+        .where(Payment.id == payment_id)
     )
-    payment = result.scalar_one_or_none()
-    if not payment:
+    row = result.one_or_none()
+    
+    if not row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="支付记录不存在"
         )
     
+    payment, registration, user, competition = row
+    
+    # 检查是否已支付
+    if payment.status == "success":
+        return {"message": "支付已成功处理", "payment_id": payment_id}
+    
     # 更新支付状态
     payment.status = "success"
-    payment.transaction_id = f"TRX{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+    payment.transaction_id = f"TRX{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
     
     # 更新报名状态
-    result = await db.execute(
-        select(Registration).where(Registration.id == payment.registration_id)
-    )
-    registration = result.scalar_one()
     registration.status = "paid"
-    registration.paid_at = datetime.utcnow()
+    registration.paid_at = datetime.now(timezone.utc)
     
     await db.commit()
+    
+    # 异步发送支付成功邮件（不阻塞响应）
+    try:
+        await send_payment_success_email(user.email, user.nickname)
+    except Exception:
+        # 邮件发送失败不影响支付结果
+        pass
     
     return {"message": "支付成功", "payment_id": payment_id}

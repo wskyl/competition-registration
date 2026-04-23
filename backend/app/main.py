@@ -4,18 +4,24 @@ from contextlib import asynccontextmanager
 
 from app.database import engine, Base
 from app.config import settings
+from app.utils.rate_limit import setup_rate_limiting, limiter
+from app.services.scheduler import start_scheduler
 
 # 导入路由
-from app.routers import auth, register, competitions
+from app.routers import auth, register, competitions, admin
 
 # 确保模型被导入以创建表
-from app.models import User, Registration, Competition, Payment
+from app.models import User, Registration, Competition, Payment, Match
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 启动时创建表
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    
+    # 启动比赛状态自动更新调度器
+    start_scheduler()
+    
     yield
     # 关闭时清理
     await engine.dispose()
@@ -25,6 +31,9 @@ app = FastAPI(
     debug=settings.DEBUG,
     lifespan=lifespan
 )
+
+# 设置限流
+setup_rate_limiting(app)
 
 # CORS 配置
 app.add_middleware(
@@ -39,6 +48,7 @@ app.add_middleware(
 app.include_router(auth.router, prefix="/api/auth", tags=["认证"])
 app.include_router(register.router, prefix="/api/register", tags=["报名"])
 app.include_router(competitions.router, prefix="/api/competitions", tags=["比赛"])
+app.include_router(admin.router, prefix="/api/admin", tags=["管理"])
 
 @app.get("/")
 async def root():
