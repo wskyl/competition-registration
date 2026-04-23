@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>竞技宝 - 比赛报名系统</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; }
+        .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+        .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 40px; border-radius: 12px; margin-bottom: 30px; text-align: center; }
+        .header h1 { font-size: 2.5em; margin-bottom: 10px; }
+        .card { background: white; border-radius: 12px; padding: 30px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        .form-group { margin-bottom: 20px; }
+        label { display: block; margin-bottom: 8px; font-weight: 500; color: #333; }
+        input, select { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 16px; }
+        input:focus, select:focus { outline: none; border-color: #667eea; }
+        button { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; border: none; padding: 14px 32px; border-radius: 8px; font-size: 16px; cursor: pointer; transition: transform 0.2s; }
+        button:hover { transform: translateY(-2px); }
+        button:disabled { opacity: 0.6; cursor: not-allowed; }
+        .btn-success { background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); }
+        .btn-danger { background: linear-gradient(135deg, #eb3349 0%, #f45c43 100%); }
+        .btn-secondary { background: #6c757d; }
+        .hidden { display: none; }
+        .alert { padding: 15px; border-radius: 8px; margin-bottom: 20px; }
+        .alert-success { background: #d4edda; color: #155724; }
+        .alert-error { background: #f8d7da; color: #721c24; }
+        .nav { display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
+        .nav button { padding: 10px 20px; font-size: 14px; }
+        .nav button.active { box-shadow: 0 0 0 3px rgba(102,126,234,0.3); }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
+        th { background: #f8f9fa; font-weight: 600; }
+        .status-badge { padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 500; }
+        .status-pending { background: #fff3cd; color: #856404; }
+        .status-paid { background: #d4edda; color: #155724; }
+        .status-open { background: #cce5ff; color: #004085; }
+        .status-closed { background: #f8d7da; color: #721c24; }
+        .competition-card { border: 1px solid #e0e0e0; border-radius: 8px; padding: 20px; margin-bottom: 15px; }
+        .competition-card h3 { margin-bottom: 10px; color: #333; }
+        .competition-meta { color: #666; font-size: 14px; margin-bottom: 10px; }
+        .competition-meta span { margin-right: 20px; }
+        .role-selector { display: flex; gap: 20px; margin-bottom: 20px; }
+        .role-option { flex: 1; padding: 20px; border: 2px solid #ddd; border-radius: 8px; text-align: center; cursor: pointer; transition: all 0.2s; }
+        .role-option:hover { border-color: #667eea; }
+        .role-option.selected { border-color: #667eea; background: #f0f4ff; }
+        .role-option h4 { margin-bottom: 8px; }
+        .role-option p { font-size: 14px; color: #666; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🏆 竞技宝</h1>
+            <p>线上体育竞技比赛报名系统</p>
+        </div>
+
+        <!-- 未登录状态 -->
+        <div id="auth-section" class="card">
+            <div id="login-form">
+                <h2>用户登录</h2>
+                <div id="login-alert"></div>
+                <div class="form-group">
+                    <label>用户名</label>
+                    <input type="text" id="login-username" placeholder="请输入用户名">
+                </div>
+                <div class="form-group">
+                    <label>密码</label>
+                    <input type="Password" id="login-password" placeholder="请输入密码">
+                </div>
+                <button onclick="login()">登录</button>
+                <button onclick="showRegister()" class="btn-secondary" style="margin-left: 10px;">注册账号</button>
+            </div>
+
+            <div id="register-form" class="hidden">
+                <h2>用户注册</h2>
+                <div id="register-alert"></div>
+                
+                <label>选择您的身份</label>
+                <div class="role-selector">
+                    <div class="role-option" onclick="selectRole('player')" id="role-player">
+                        <h4>🏃 参赛选手</h4>
+                        <p>浏览比赛并报名参加</p>
+                    </div>
+                    <div class="role-option" onclick="selectRole('organizer')" id="role-organizer">
+                        <h4>📢 比赛举办方</h4>
+                        <p>发布和管理比赛</p>
+                    </div>
+                </div>
+                <input type="hidden" id="reg-role" value="player">
+
+                <div class="form-group">
+                    <label>用户名</label>
+                    <input type="text" id="reg-username" placeholder="请输入用户名">
+                </div>
+                <div class="form-group">
+                    <label>昵称</label>
+                    <input type="text" id="reg-nickname" placeholder="请输入昵称">
+                </div>
+                <div class="form-group">
+                    <label>邮箱</label>
+                    <input type="email" id="reg-email" placeholder="请输入邮箱">
+                </div>
+                <div class="form-group">
+                    <label>密码</label>
+                    <input type="Password" id="reg-password" placeholder="请输入密码">
+                </div>
+                <button onclick="register()">注册</button>
+                <button onclick="showLogin()" class="btn-secondary" style="margin-left: 10px;">返回登录</button>
+            </div>
+        </div>
+
+        <!-- 已登录状态 -->
+        <div id="main-section" class="hidden">
+            <div class="nav">
+                <button id="nav-player-competitions" onclick="showTab('player-competitions')">🏆 比赛列表</button>
+                <button id="nav-my-registrations" onclick="showTab('my-registrations')">📋 我的报名</button>
+                <button id="nav-organizer-competitions" onclick="showTab('organizer-competitions')" class="hidden">📢 我的比赛</button>
+                <button id="nav-create-competition" onclick="showTab('create-competition')" class="hidden">➕ 发布比赛</button>
+                <button onclick="logout()" class="btn-secondary" style="margin-left: auto;">退出登录</button>
+            </div>
+
+            <!-- 选手：比赛列表 -->
+            <div id="tab-player-competitions" class="card">
+                <h2>可报名的比赛</h2>
+                <div id="competitions-list"></div>
+            </div>
+
+            <!-- 选手：我的报名 -->
+            <div id="tab-my-registrations" class="card hidden">
+                <h2>我的报名记录</h2>
+                <div id="my-registrations-list"></div>
+            </div>
+
+            <!-- 举办方：我的比赛 -->
+            <div id="tab-organizer-competitions" class="card hidden">
+                <h2>我发布的比赛</h2>
+                <div id="organizer-competitions-list"></div>
+            </div>
+
+            <!-- 举办方：创建比赛 -->
+            <div id="tab-create-competition" class="card hidden">
+                <h2>发布新比赛</h2>
+                <div id="create-competition-alert"></div>
+                <div class="form-group">
+                    <label>比赛标题</label>
+                    <input type="text" id="comp-title" placeholder="例如：春季篮球赛">
+                </div>
+                <div class="form-group">
+                    <label>比赛描述</label>
+                    <input type="text" id="comp-description" placeholder="简短描述比赛规则">
+                </div>
+                <div class="form-group">
+                    <label>比赛地点</label>
+                    <input type="text" id="comp-location" placeholder="例如：市中心体育馆">
+                </div>
+                <div class="form-group">
+                    <label>比赛开始时间</label>
+                    <input type="datetime-local" id="comp-start-time">
+                </div>
+                <div class="form-group">
+                    <label>比赛结束时间</label>
+                    <input type="datetime-local" id="comp-end-time">
+                </div>
+                <div class="form-group">
+                    <label>报名截止时间</label>
+                    <input type="datetime-local" id="comp-deadline">
+                </div>
+                <div class="form-group">
+                    <label>报名费（元）</label>
+                    <input type="number" id="comp-fee" value="50" min="0">
+                </div>
+                <div class="form-group">
+                    <label>最大人数</label>
+                    <input type="number" id="comp-max" value="32" min="1">
+                </div>
+                <button onclick="createCompetition()">发布比赛</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:8000';
+        let token = localStorage.getItem('token');
+        let currentUser = null;
+
+        // 页面加载
+        if (token) {
+            showMain();
+        }
+
+        function showLogin() {
+            document.getElementById('login-form').classList.remove('hidden');
+            document.getElementById('register-form').classList.add('hidden');
+        }
+
+        function showRegister() {
+            document.getElementById('login-form').classList.add('hidden');
+            document.getElementById('register-form').classList.remove('hidden');
+        }
+
+        function selectRole(role) {
+            document.getElementById('reg-role').value = role;
+            document.querySelectorAll('.role-option').forEach(el => el.classList.remove('selected'));
+            document.getElementById('role-' + role).classList.add('selected');
+        }
+
+        function showMain() {
+            document.getElementById('auth-section').classList.add('hidden');
+            document.getElementById('main-section').classList.remove('hidden');
+            
+            // 根据角色显示不同菜单
+            const role = localStorage.getItem('role');
+            if (role === 'organizer') {
+                document.getElementById('nav-organizer-competitions').classList.remove('hidden');
+                document.getElementById('nav-create-competition').classList.remove('hidden');
+                document.getElementById('nav-player-competitions').classList.add('hidden');
+                showTab('organizer-competitions');
+            } else {
+                document.getElementById('nav-organizer-competitions').classList.add('hidden');
+                document.getElementById('nav-create-competition').classList.add('hidden');
+                document.getElementById('nav-player-competitions').classList.remove('hidden');
+                showTab('player-competitions');
+            }
+        }
+
+        function showTab(tab) {
+            document.querySelectorAll('.nav button').forEach(btn => btn.classList.remove('active'));
+            document.getElementById('tab-player-competitions').classList.add('hidden');
+            document.getElementById('tab-my-registrations').classList.add('hidden');
+            document.getElementById('tab-organizer-competitions').classList.add('hidden');
+            document.getElementById('tab-create-competition').classList.add('hidden');
+            
+            document.getElementById('tab-' + tab).classList.remove('hidden');
+            
+            // 高亮当前菜单
+            const navMap = {
+                'player-competitions': 'nav-player-competitions',
+                'my-registrations': 'nav-my-registrations',
+                'organizer-competitions': 'nav-organizer-competitions',
+                'create-competition': 'nav-create-competition'
+            };
+            if (navMap[tab]) {
+                document.getElementById(navMap[tab]).classList.add('active');
+            }
+            
+            // 加载数据
+            if (tab === 'player-competitions') loadCompetitions();
+            if (tab === 'my-registrations') loadMyRegistrations();
+            if (tab === 'organizer-competitions') loadOrganizerCompetitions();
+        }
+
+        async function login() {
+            const username = document.getElementById('login-username').value;
+            const password = document.getElementById('login-password').value;
+            
+            const formData = new URLSearchParams();
+            formData.append('username', username);
+            formData.append('password', password);
+            
+            try {
+                const resp = await fetch(`${API_BASE}/api/auth/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: formData
+                });
+                const data = await resp.json();
+                
+                if (resp.ok) {
+                    token = data.access_token;
+                    localStorage.setItem('token', token);
+                    // 获取用户信息
+                    const meResp = await fetch(`${API_BASE}/api/auth/me`, {
+                        headers: { 'Authorization': 'Bearer ' + token }
+                    });
+                    const meData = await meResp.json();
+                    localStorage.setItem('role', meData.role);
+                    showMain();
+                } else {
+                    showAlert('login-alert', '登录失败：' + data.detail, 'error');
+                }
+            } catch (e) {
+                showAlert('login-alert', '网络错误', 'error');
+            }
+        }
+
+        async function register() {
+            const data = {
+                username: document.getElementById('reg-username').value,
+                nickname: document.getElementById('reg-nickname').value,
+                email: document.getElementById('reg-email').value,
+                ZINFOID_06Q: document.getElementById('reg-password').value,
+                role: document.getElementById('reg-role').value
+            };
+            
+            try {
+                const resp = await fetch(`${API_BASE}/api/auth/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+                
+                if (resp.ok) {
+                    showAlert('register-alert', '注册成功，请登录', 'success');
+                    setTimeout(showLogin, 1500);
+                } else {
+                    const err = await resp.json();
+                    showAlert('register-alert', '注册失败：' + err.detail, 'error');
+                }
+            } catch (e) {
+                showAlert('register-alert', '网络错误', 'error');
+            }
+        }
+
+        async function loadCompetitions() {
+            try {
+                const resp = await fetch(`${API_BASE}/api/competitions/list`, {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                const data = await resp.json();
+                
+                const container = document.getElementById('competitions-list');
+                if (data.length === 0) {
+                    container.innerHTML = '<p>暂无可报名的比赛</p>';
+                    return;
+                }
+                
+                container.innerHTML = data.map(c => `
+                    <div class="competition-card">
+                        <h3>${c.title}</h3>
+                        <div class="competition-meta">
+                            <span>📍 ${c.location}</span>
+                            <span>💰 ¥${c.registration_fee}</span>
+                            <span>👥 ${c.current_participants}/${c.max_participants}</span>
+                            <span class="status-badge status-${c.status}">${c.status}</span>
+                        </div>
+                        <p>${c.description || '暂无描述'}</p>
+                        <div class="competition-meta">
+                            <span>🕐 比赛时间: ${formatDate(c.start_time)} ~ ${formatTime(c.end_time)}</span>
+                            <span>⏰ 报名截止: ${formatDate(c.registration_deadline)}</span>
+                        </div>
+                        <button class="btn-success" onclick="registerCompetition(${c.id})" 
+                            ${c.current_participants >= c.max_participants ? 'disabled' : ''}>
+                            ${c.current_participants >= c.max_participants ? '名额已满' : '立即报名'}
+                        </button>
+                    </div>
+                `).join('');
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function registerCompetition(competitionId) {
+            try {
+                const resp = await fetch(`${API_BASE}/api/register/create`, {
+                    method: 'POST',
+                    headers: { 
+                        'Authorization': 'Bearer ' + token,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ competition_id: competitionId })
+                });
+                
+                const data = await resp.json();
+                
+                if (resp.ok) {
+                    alert('报名成功！');
+                    loadCompetitions();
+                } else {
+                    alert('报名失败：' + data.detail);
+                }
+            } catch (e) {
+                alert('网络错误');
+            }
+        }
+
+        async function loadMyRegistrations() {
+            try {
+                const resp = await fetch(`${API_BASE}/api/register/my`, {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                const data = await resp.json();
+                
+                const container = document.getElementById('my-registrations-list');
+                if (data.length === 0) {
+                    container.innerHTML = '<p>暂无报名记录</p>';
+                    return;
+                }
+                
+                container.innerHTML = `
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>比赛名称</th>
+                                <th>比赛时间</th>
+                                <th>报名费</th>
+                                <th>状态</th>
+                                <th>报名时间</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${data.map(r => {
+                                const now = new Date();
+                                const compTime = new Date(r.competition.start_time);
+                                const canCancel = compTime > now && r.status !== 'cancelled';
+                                return `
+                                <tr>
+                                    <td>${r.competition.title}</td>
+                                    <td>${formatDate(r.competition.start_time)}</td>
+                                    <td>¥${r.competition.registration_fee}</td>
+                                    <td><span class="status-badge status-${r.status}">${r.status}</span></td>
+                                    <td>${formatDate(r.created_at)}</td>
+                                    <td>
+                                        ${canCancel ? `
+                                            <button class="btn-danger" onclick="cancelRegistration(${r.id})" 
+                                                style="padding: 6px 12px; font-size: 14px;">
+                                                取消报名
+                                            </button>
+                                        ` : '<span style="color: #999;">不可取消</span>'}
+                                    </td>
+                                </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                `;
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function cancelRegistration(registrationId) {
+            if (!confirm('确定要取消这个报名吗？')) {
+                return;
+            }
+            
+            try {
+                const resp = await fetch(`${API_BASE}/api/register/${registrationId}`, {
+                    method: 'DELETE',
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                
+                const data = await resp.json();
+                
+                if (resp.ok) {
+                    alert('取消报名成功！');
+                    loadMyRegistrations();
+                } else {
+                    alert('取消失败：' + data.detail);
+                }
+            } catch (e) {
+                alert('网络错误');
+            }
+        }
+
+        async function loadOrganizerCompetitions() {
+            try {
+                const resp = await fetch(`${API_BASE}/api/competitions/my`, {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                const data = await resp.json();
+                
+                const container = document.getElementById('organizer-competitions-list');
+                if (data.length === 0) {
+                    container.innerHTML = '<p>您还没有发布比赛</p>';
+                    return;
+                }
+                
+                container.innerHTML = data.map(c => `
+                    <div class="competition-card">
+                        <h3>${c.title}</h3>
+                        <div class="competition-meta">
+                            <span>📍 ${c.location}</span>
+                            <span>💰 ¥${c.registration_fee}</span>
+                            <span>👥 ${c.current_participants}/${c.max_participants}</span>
+                            <span class="status-badge status-${c.status}">${c.status}</span>
+                        </div>
+                        <p>${c.description || '暂无描述'}</p>
+                        <div class="competition-meta">
+                            <span>🕐 比赛时间: ${formatDate(c.start_time)} ~ ${formatTime(c.end_time)}</span>
+                        </div>
+                    </div>
+                `).join('');
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function createCompetition() {
+            const data = {
+                title: document.getElementById('comp-title').value,
+                description: document.getElementById('comp-description').value,
+                location: document.getElementById('comp-location').value,
+                start_time: document.getElementById('comp-start-time').value,
+                end_time: document.getElementById('comp-end-time').value,
+                registration_deadline: document.getElementById('comp-deadline').value,
+                registration_fee: parseFloat(document.getElementById('comp-fee').value),
+                max_participants: parseInt(document.getElementById('comp-max').value)
+            };
+            
+            try {
+                const resp = await fetch(`${API_BASE}/api/competitions/create`, {
+                    method: 'POST',
+                    headers: { 
+                        'Authorization': 'Bearer ' + token,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(data)
+                });
+                
+                if (resp.ok) {
+                    showAlert('create-competition-alert', '比赛发布成功！', 'success');
+                    setTimeout(() => showTab('organizer-competitions'), 1500);
+                } else {
+                    const err = await resp.json();
+                    showAlert('create-competition-alert', '发布失败：' + err.detail, 'error');
+                }
+            } catch (e) {
+                showAlert('create-competition-alert', '网络错误', 'error');
+            }
+        }
+
+        function logout() {
+            localStorage.removeItem('token');
+            localStorage.removeItem('role');
+            token = null;
+            location.reload();
+        }
+
+        function showAlert(id, message, type) {
+            const el = document.getElementById(id);
+            el.className = 'alert alert-' + type;
+            el.textContent = message;
+            setTimeout(() => el.className = 'hidden', 3000);
+        }
+
+        function formatDate(dateStr) {
+            const date = new Date(dateStr);
+            return date.toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        }
+
+        function formatTime(dateStr) {
+            const date = new Date(dateStr);
+            return date.toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        }
+
+        // 默认选中选手角色
+        selectRole('player');
+    </script>
+</body>
+</html>
