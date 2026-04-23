@@ -44,6 +44,9 @@
 |------|--------|------|------|----------|------|
 | 10 | 比赛状态自动更新 | app/services/scheduler.py | ✅ 已完成 | 2026-04-23 | 每5分钟自动更新比赛状态 |
 | 11 | 前端 API 配置化 | frontend/index.html + config.js | ✅ 已完成 | 2026-04-23 | 支持不同环境配置 |
+| 12 | 时区比较修复 | app/routers/register.py | ✅ 已完成 | 2026-04-23 | 修复 offset-naive/aware 比较问题 |
+| 13 | 邮件服务容错 | app/services/email.py | ✅ 已完成 | 2026-04-23 | 未配置时优雅降级 |
+| 14 | 依赖版本修复 | requirements.txt | ✅ 已完成 | 2026-04-23 | 修复 aiosmtplib 版本冲突 |
 
 ---
 
