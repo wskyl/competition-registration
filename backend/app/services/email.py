@@ -5,23 +5,43 @@ import logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# 邮件配置
-mail_config = ConnectionConfig(
-    MAIL_USERNAME=settings.MAIL_USERNAME,
-    MAIL_SECRET=settings.MAIL_SECRET,
-    MAIL_FROM=settings.MAIL_FROM,
-    MAIL_PORT=settings.MAIL_PORT,
-    MAIL_SERVER=settings.MAIL_SERVER,
-    MAIL_TLS=settings.MAIL_TLS,
-    MAIL_SSL=settings.MAIL_SSL,
-    USE_CREDENTIALS=True,
-    VALIDATE_CERTS=True
-)
+# 邮件配置（可选）
+fast_mail = None
+mail_enabled = False
 
-fast_mail = FastMail(mail_config)
+try:
+    # 检查邮件配置是否完整
+    if all([
+        hasattr(settings, 'MAIL_USERNAME') and settings.MAIL_USERNAME,
+        hasattr(settings, 'MAIL_SECRET') and settings.MAIL_SECRET,
+        hasattr(settings, 'MAIL_FROM') and settings.MAIL_FROM,
+        hasattr(settings, 'MAIL_SERVER') and settings.MAIL_SERVER,
+    ]):
+        mail_config = ConnectionConfig(
+            MAIL_USERNAME=settings.MAIL_USERNAME,
+            MAIL_SECRET=settings.MAIL_SECRET,
+            MAIL_FROM=settings.MAIL_FROM,
+            MAIL_PORT=getattr(settings, 'MAIL_PORT', 587),
+            MAIL_SERVER=settings.MAIL_SERVER,
+            MAIL_TLS=getattr(settings, 'MAIL_TLS', True),
+            MAIL_SSL=getattr(settings, 'MAIL_SSL', False),
+            USE_CREDENTIALS=True,
+            VALIDATE_CERTS=True
+        )
+        fast_mail = FastMail(mail_config)
+        mail_enabled = True
+        logger.info("邮件服务已启用")
+    else:
+        logger.warning("邮件服务未配置，邮件功能将不可用")
+except Exception as e:
+    logger.warning(f"邮件服务初始化失败: {e}，邮件功能将不可用")
 
 async def send_registration_email(to_email: str, nickname: str):
     """发送报名成功邮件"""
+    if not mail_enabled or not fast_mail:
+        logger.debug("邮件服务未启用，跳过发送报名邮件")
+        return False
+    
     try:
         message = MessageSchema(
             subject="【竞技宝】报名成功通知",
@@ -53,6 +73,10 @@ async def send_registration_email(to_email: str, nickname: str):
 
 async def send_payment_success_email(to_email: str, nickname: str):
     """发送支付成功邮件"""
+    if not mail_enabled or not fast_mail:
+        logger.debug("邮件服务未启用，跳过发送支付邮件")
+        return False
+    
     try:
         message = MessageSchema(
             subject="【竞技宝】支付成功通知",
@@ -84,6 +108,10 @@ async def send_payment_success_email(to_email: str, nickname: str):
 
 async def send_match_notification_email(to_email: str, nickname: str, opponent_nickname: str):
     """发送对战匹配通知邮件"""
+    if not mail_enabled or not fast_mail:
+        logger.debug("邮件服务未启用，跳过发送对战通知邮件")
+        return False
+    
     try:
         message = MessageSchema(
             subject="【竞技宝】对战匹配成功通知",

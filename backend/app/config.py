@@ -43,5 +43,6 @@ class Settings(BaseSettings):
     
     class Config:
         env_file = ".env"
+        extra = "ignore"  # 允许 .env 中有未定义的字段
 
 settings = Settings()

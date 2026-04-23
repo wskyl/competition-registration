@@ -29,13 +29,19 @@ def verify_payment_signature(payment_id: int, signature: str, timestamp: str) ->
     Returns:
         bool: 签名是否有效
     """
+    import logging
+    logger = logging.getLogger(__name__)
+    
     # 检查时间戳是否在5分钟有效期内（防重放攻击）
     try:
         req_time = datetime.fromtimestamp(int(timestamp), tz=timezone.utc)
         now = datetime.now(timezone.utc)
-        if abs((now - req_time).total_seconds()) > 300:
+        time_diff = abs((now - req_time).total_seconds())
+        if time_diff > 300:
+            logger.debug(f"时间戳过期: {time_diff}秒 > 300秒")
             return False
-    except (ValueError, TypeError):
+    except (ValueError, TypeError) as e:
+        logger.debug(f"时间戳解析失败: {e}")
         return False
     
     # 计算预期签名
@@ -46,8 +52,15 @@ def verify_payment_signature(payment_id: int, signature: str, timestamp: str) ->
         hashlib.sha256
     ).hexdigest()
     
+    logger.debug(f"验证签名 - payment_id: {payment_id}, timestamp: {timestamp}")
+    logger.debug(f"Expected: {expected_signature}")
+    logger.debug(f"Received: {signature}")
+    
     # 使用 constant_time_compare 防止时序攻击
-    return hmac.compare_digest(signature, expected_signature)
+    result = hmac.compare_digest(signature, expected_signature)
+    if not result:
+        logger.warning(f"签名验证失败 - payment_id: {payment_id}")
+    return result
 
 async def check_time_conflict(db: AsyncSession, user_id: int, new_competition_id: int) -> bool:
     """检查时间冲突
@@ -131,7 +144,12 @@ async def create_registration(
             detail="该比赛未开放报名"
         )
     
-    if competition.registration_deadline < datetime.now(timezone.utc):
+    # 将数据库的 naive datetime 转为 aware datetime 进行比较
+    from datetime import timezone
+    deadline = competition.registration_deadline
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=timezone.utc)
+    if deadline < datetime.now(timezone.utc):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="报名已截止"
@@ -268,7 +286,11 @@ async def cancel_registration(
     )
     competition = result.scalar_one()
     
-    if competition.start_time < datetime.now(timezone.utc):
+    # 将数据库的 naive datetime 转为 aware datetime 进行比较
+    start_time = competition.start_time
+    if start_time.tzinfo is None:
+        start_time = start_time.replace(tzinfo=timezone.utc)
+    if start_time < datetime.now(timezone.utc):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="比赛已开始，无法取消报名"
