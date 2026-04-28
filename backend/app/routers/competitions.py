@@ -3,13 +3,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_, func
 from datetime import datetime
 from typing import List
+import random
 
 from app.database import get_db
 from app.models import User, Competition, Registration
-from app.schemas.competition import CompetitionCreate, CompetitionResponse, CompetitionUpdate
+from app.schemas.competition import (
+    CompetitionCreate, CompetitionResponse, CompetitionUpdate, CompetitionDetailResponse
+)
 from app.routers.auth import get_current_active_user
 
 router = APIRouter()
+
 
 @router.post("/create", response_model=CompetitionResponse)
 async def create_competition(
@@ -48,6 +52,7 @@ async def create_competition(
     await db.refresh(competition)
     
     return competition
+
 
 @router.get("/my", response_model=List[CompetitionResponse])
 async def get_my_competitions(
@@ -89,11 +94,15 @@ async def get_my_competitions(
             "organizer_id": comp.organizer_id,
             "status": comp.status,
             "created_at": comp.created_at,
-            "current_participants": current_count
+            "current_participants": current_count,
+            "draw_enabled": comp.draw_enabled,
+            "draw_status": comp.draw_status,
+            "drawn_at": comp.drawn_at
         }
         response_list.append(comp_dict)
     
     return response_list
+
 
 @router.get("/list", response_model=List[CompetitionResponse])
 async def list_competitions(
@@ -140,11 +149,15 @@ async def list_competitions(
             "organizer_id": comp.organizer_id,
             "status": comp.status,
             "created_at": comp.created_at,
-            "current_participants": current_count
+            "current_participants": current_count,
+            "draw_enabled": comp.draw_enabled,
+            "draw_status": comp.draw_status,
+            "drawn_at": comp.drawn_at
         }
         response_list.append(comp_dict)
     
     return response_list
+
 
 @router.get("/{competition_id}", response_model=CompetitionResponse)
 async def get_competition(
@@ -185,8 +198,78 @@ async def get_competition(
         "organizer_id": competition.organizer_id,
         "status": competition.status,
         "created_at": competition.created_at,
-        "current_participants": current_count
+        "current_participants": current_count,
+        "draw_enabled": competition.draw_enabled,
+        "draw_status": competition.draw_status,
+        "drawn_at": competition.drawn_at
     }
+
+
+@router.get("/{competition_id}/detail", response_model=CompetitionDetailResponse)
+async def get_competition_detail(
+    competition_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """获取比赛详情（包含用户相关状态）"""
+    result = await db.execute(
+        select(Competition).where(Competition.id == competition_id)
+    )
+    competition = result.scalar_one_or_none()
+    
+    if not competition:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="比赛不存在"
+        )
+    
+    # 计算当前报名人数
+    count_result = await db.execute(
+        select(func.count()).select_from(Registration).where(
+            and_(Registration.competition_id == competition.id, Registration.status != "cancelled")
+        )
+    )
+    current_count = count_result.scalar()
+    
+    # 检查当前用户是否是举办方
+    is_organizer = competition.organizer_id == current_user.id
+    
+    # 检查当前用户是否已报名
+    reg_result = await db.execute(
+        select(Registration).where(
+            and_(
+                Registration.competition_id == competition_id,
+                Registration.user_id == current_user.id,
+                Registration.status != "cancelled"
+            )
+        )
+    )
+    my_registration = reg_result.scalar_one_or_none()
+    is_registered = my_registration is not None
+    
+    return {
+        "id": competition.id,
+        "title": competition.title,
+        "description": competition.description,
+        "location": competition.location,
+        "start_time": competition.start_time,
+        "end_time": competition.end_time,
+        "registration_deadline": competition.registration_deadline,
+        "registration_fee": competition.registration_fee,
+        "max_participants": competition.max_participants,
+        "organizer_id": competition.organizer_id,
+        "status": competition.status,
+        "created_at": competition.created_at,
+        "current_participants": current_count,
+        "draw_enabled": competition.draw_enabled,
+        "draw_status": competition.draw_status,
+        "drawn_at": competition.drawn_at,
+        "is_organizer": is_organizer,
+        "is_registered": is_registered,
+        "my_registration_id": my_registration.id if my_registration else None,
+        "my_draw_result": my_registration.draw_selected if my_registration else None
+    }
+
 
 @router.put("/{competition_id}", response_model=CompetitionResponse)
 async def update_competition(
@@ -225,7 +308,33 @@ async def update_competition(
     await db.commit()
     await db.refresh(competition)
     
-    return competition
+    # 计算当前报名人数
+    count_result = await db.execute(
+        select(func.count()).select_from(Registration).where(
+            and_(Registration.competition_id == competition.id, Registration.status != "cancelled")
+        )
+    )
+    current_count = count_result.scalar()
+    
+    return {
+        "id": competition.id,
+        "title": competition.title,
+        "description": competition.description,
+        "location": competition.location,
+        "start_time": competition.start_time,
+        "end_time": competition.end_time,
+        "registration_deadline": competition.registration_deadline,
+        "registration_fee": competition.registration_fee,
+        "max_participants": competition.max_participants,
+        "organizer_id": competition.organizer_id,
+        "status": competition.status,
+        "created_at": competition.created_at,
+        "current_participants": current_count,
+        "draw_enabled": competition.draw_enabled,
+        "draw_status": competition.draw_status,
+        "drawn_at": competition.drawn_at
+    }
+
 
 @router.get("/{competition_id}/registrations")
 async def get_competition_registrations(
@@ -268,8 +377,156 @@ async def get_competition_registrations(
             "nickname": user.nickname,
             "email": user.email,
             "status": reg.status,
+            "draw_selected": reg.draw_selected,
             "paid_at": reg.paid_at,
             "created_at": reg.created_at
         }
         for reg, user in registrations
     ]
+
+
+@router.post("/{competition_id}/draw")
+async def draw_competition_participants(
+    competition_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """进行名额抽取
+    
+    只有比赛举办方可以在报名截止后进行抽取
+    如果报名人数 <= 最大人数，所有人都会被选中
+    如果报名人数 > 最大人数，随机抽取最大人数个参与者
+    """
+    # 检查权限
+    result = await db.execute(
+        select(Competition).where(Competition.id == competition_id)
+    )
+    competition = result.scalar_one_or_none()
+    
+    if not competition:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="比赛不存在"
+        )
+    
+    if competition.organizer_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="只有比赛举办方可以进行名额抽取"
+        )
+    
+    # 检查是否已经抽取过
+    if competition.draw_status == "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="名额已经抽取完毕"
+        )
+    
+    # 获取所有未取消的报名
+    result = await db.execute(
+        select(Registration).where(
+            and_(
+                Registration.competition_id == competition_id,
+                Registration.status != "cancelled"
+            )
+        )
+    )
+    registrations = result.scalars().all()
+    
+    if len(registrations) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="暂无人报名，无法抽取"
+        )
+    
+    # 更新比赛抽取状态为进行中
+    competition.draw_status = "drawing"
+    await db.commit()
+    
+    # 进行随机抽取
+    total_registrations = len(registrations)
+    max_participants = competition.max_participants
+    
+    if total_registrations <= max_participants:
+        # 报名人数少于等于最大人数，所有人被选中
+        for reg in registrations:
+            reg.draw_selected = True
+        selected_count = total_registrations
+    else:
+        # 报名人数超过最大人数，随机抽取
+        # 先全部设为未选中
+        for reg in registrations:
+            reg.draw_selected = False
+        
+        # 随机选择指定数量的人
+        selected_regs = random.sample(list(registrations), max_participants)
+        for reg in selected_regs:
+            reg.draw_selected = True
+        selected_count = max_participants
+    
+    # 更新比赛抽取状态为完成
+    competition.draw_status = "completed"
+    competition.drawn_at = datetime.utcnow()
+    
+    await db.commit()
+    
+    return {
+        "message": "名额抽取完成",
+        "total_registrations": total_registrations,
+        "max_participants": max_participants,
+        "selected_count": selected_count,
+        "drawn_at": competition.drawn_at
+    }
+
+
+@router.post("/{competition_id}/reset-draw")
+async def reset_competition_draw(
+    competition_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """重置名额抽取（用于测试或需要重新抽取的情况）
+    
+    只有比赛举办方可以重置抽取结果
+    """
+    # 检查权限
+    result = await db.execute(
+        select(Competition).where(Competition.id == competition_id)
+    )
+    competition = result.scalar_one_or_none()
+    
+    if not competition:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="比赛不存在"
+        )
+    
+    if competition.organizer_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="只有比赛举办方可以重置抽取"
+        )
+    
+    # 重置所有报名记录的抽取结果
+    await db.execute(
+        select(Registration).where(Registration.competition_id == competition_id)
+    )
+    
+    result = await db.execute(
+        select(Registration).where(Registration.competition_id == competition_id)
+    )
+    registrations = result.scalars().all()
+    
+    for reg in registrations:
+        reg.draw_selected = None
+    
+    # 重置比赛抽取状态
+    competition.draw_status = "pending"
+    competition.drawn_at = None
+    
+    await db.commit()
+    
+    return {
+        "message": "名额抽取已重置",
+        "reset_count": len(registrations)
+    }

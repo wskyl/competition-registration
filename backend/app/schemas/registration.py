@@ -24,6 +24,22 @@ class MyRegistrationResponse(BaseModel):
     status: str
     paid_at: Optional[datetime]
     created_at: datetime
+    draw_selected: Optional[bool] = None  # 抽取结果
+    
+    class Config:
+        from_attributes = True
+        
+class RegistrationWithUserResponse(BaseModel):
+    """报名详情（包含用户信息，用于举办方查看）"""
+    id: int
+    user_id: int
+    username: str
+    nickname: str
+    email: str
+    status: str
+    draw_selected: Optional[bool] = None
+    paid_at: Optional[datetime]
+    created_at: datetime
     
     class Config:
         from_attributes = True

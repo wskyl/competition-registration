@@ -172,18 +172,25 @@ async def create_registration(
             detail="您已经报名过该比赛了"
         )
     
-    # 检查人数是否已满
+    # 检查人数限制
     result = await db.execute(
         select(func.count()).select_from(Registration).where(
             and_(Registration.competition_id == competition_id, Registration.status != "cancelled")
         )
     )
     current_count = result.scalar()
-    if current_count >= competition.max_participants:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该比赛报名人数已满"
-        )
+    
+    # 判断是否允许报名
+    if competition.draw_enabled:
+        # 抽签模式：允许超额报名，只要在报名截止前都可以报名
+        pass  # 不检查人数上限
+    else:
+        # 普通模式：人数满后不能再报名
+        if current_count >= competition.max_participants:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="该比赛报名人数已满"
+            )
     
     # 检查时间冲突
     has_conflict = await check_time_conflict(db, current_user.id, competition_id)
@@ -197,7 +204,8 @@ async def create_registration(
     registration = Registration(
         user_id=current_user.id,
         competition_id=competition_id,
-        status="pending"
+        status="pending",
+        draw_selected=None if competition.draw_enabled else True  # 抽签模式初始为null，普通模式直接为true
     )
     db.add(registration)
     await db.commit()
@@ -249,7 +257,8 @@ async def get_my_registrations(
             "competition": comp,
             "status": reg.status,
             "paid_at": reg.paid_at,
-            "created_at": reg.created_at
+            "created_at": reg.created_at,
+            "draw_selected": reg.draw_selected
         })
     
     return response_list

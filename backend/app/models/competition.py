@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Text
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Text, Boolean
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.database import Base
@@ -18,6 +18,11 @@ class Competition(Base):
     
     registration_fee = Column(Float, default=0.0)  # 报名费
     max_participants = Column(Integer, default=100)  # 最大人数
+    
+    # 名额抽取相关字段
+    draw_enabled = Column(Boolean, default=False)  # 是否开启名额抽取
+    draw_status = Column(String, default="pending")  # pending/drawing/completed - 抽取状态
+    drawn_at = Column(DateTime(timezone=True), nullable=True)  # 抽取完成时间
     
     organizer_id = Column(Integer, ForeignKey("users.id"), nullable=False)  # 举办方
     status = Column(String, default="open")  # open/closed/ongoing/finished
